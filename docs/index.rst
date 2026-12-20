@@ -14,7 +14,14 @@ Commands
 
 .. only:: html
 
-   .. automodule:: substack_archiver.utils
+   Library
+   =======
+   .. automodule:: substack_archiver.lib
+      :members:
+
+   Typing
+   ======
+   .. automodule:: substack_archiver.typing
       :members:
 
    Indices and tables
