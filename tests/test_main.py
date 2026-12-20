@@ -12,20 +12,20 @@ if TYPE_CHECKING:
     from click.testing import CliRunner
     from pytest_mock import MockerFixture
 
-PUBLICATIONS = (({
+PUBLICATIONS = ({
     'custom_domain': 'www.custom.com',
     'id': 1,
     'name': 'A',
     'subdomain': 'a'
-}, True), ({
+}, {
     'id': 2,
     'name': 'B',
     'subdomain': 'b'
-}, False))
+})
 
 
-def test_main_archives_paid_subscriptions(runner: CliRunner, mocker: MockerFixture,
-                                          tmp_path: Path) -> None:
+def test_main_archives_subscriptions(runner: CliRunner, mocker: MockerFixture,
+                                     tmp_path: Path) -> None:
     session = requests.Session()
     session.cookies.set('substack.sid', 'x', domain='substack.com')
     setup_session = mocker.patch('substack_archiver.main.setup_session', return_value=session)
@@ -37,23 +37,22 @@ def test_main_archives_paid_subscriptions(runner: CliRunner, mocker: MockerFixtu
     result = runner.invoke(main, ('-o', str(tmp_path), '-b', 'firefox'))
     assert result.exit_code == 0
     assert setup_session.call_args.args == ('firefox', 'Default')
-    assert iter_subscriptions.call_args.kwargs == {'paid_only': True}
+    assert iter_subscriptions.call_count == 1
     ydl.cookiejar.set_cookie.assert_called_once()
     assert archive.call_args.args[2]['subdomain'] == 'a'
-    assert archive.call_args.kwargs['paid'] is True
+    assert archive.call_args.kwargs['tts'] is True
     assert 'Posts archived: 0' in result.output
 
 
 def test_main_selects_publications(runner: CliRunner, mocker: MockerFixture) -> None:
     mocker.patch('substack_archiver.main.setup_session', return_value=requests.Session())
-    iter_subscriptions = mocker.patch('substack_archiver.main.iter_subscriptions',
-                                      return_value=PUBLICATIONS)
+    mocker.patch('substack_archiver.main.iter_subscriptions', return_value=PUBLICATIONS)
     mocker.patch('substack_archiver.main.get_configured_yt_dlp')
     archive = mocker.patch('substack_archiver.main.archive_publication')
-    result = runner.invoke(main, ('-q', 'https://custom.com/p/x', 'b.substack.com'))
+    result = runner.invoke(main, ('-q', '--no-tts', 'https://custom.com/p/x', 'b.substack.com'))
     assert result.exit_code == 0
-    assert iter_subscriptions.call_args.kwargs == {'paid_only': False}
     assert [c.args[2]['subdomain'] for c in archive.call_args_list] == ['a', 'b']
+    assert archive.call_args.kwargs['tts'] is False
 
 
 def test_main_unknown_publication(runner: CliRunner, mocker: MockerFixture) -> None:

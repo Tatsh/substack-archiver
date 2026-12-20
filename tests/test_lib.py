@@ -70,7 +70,19 @@ def test_collect_post_assets() -> None:
         _post(body_html=body,
               podcast_url='https://api.substack.com/p.mp3',
               videoUpload={'id': 'v2'},
-              voiceover_upload_id='vo'), BASE)
+              voiceover_upload_id='vo',
+              audio_items=[{
+                  'audio_url': 'https://s3/tts.mp3',
+                  'status': 'completed',
+                  'type': 'tts',
+                  'voice_id': 'Nova'
+              }, {
+                  'audio_url': 'https://s3/other.mp3',
+                  'status': 'completed'
+              }, {
+                  'status': 'pending',
+                  'type': 'tts'
+              }]), BASE)
     assert assets.images == {
         CDN: ORIGINAL,
         'https://example.com/b.jpg': 'https://example.com/b.jpg'
@@ -80,11 +92,18 @@ def test_collect_post_assets() -> None:
         ('https://api.substack.com/p.mp3', 'podcast-7'),
         (f'{BASE}/api/v1/video/upload/v2/src?type=hls', 'video-v2'),
         (f'{BASE}/api/v1/audio/upload/vo/src', 'voiceover-vo'),
+        ('https://s3/tts.mp3', 'tts-Nova'),
+        ('https://s3/other.mp3', 'audio-7'),
         ('https://www.youtube.com/watch?v=yt1', None),
         (f'{BASE}/api/v1/video/upload/v1/src?type=hls', 'video-v1'),
         (f'{BASE}/api/v1/audio/upload/a1/src', 'audio-a1'),
         ('https://player.vimeo.com/video/1', None),
     ]
+
+
+def test_collect_post_assets_without_tts() -> None:
+    post = _post(audio_items=[{'audio_url': 'https://s3/tts.mp3', 'status': 'completed'}])
+    assert collect_post_assets(post, BASE, tts=False).media == []
 
 
 def test_iter_posts_follows_cursor(requests_mock: Mocker) -> None:
@@ -103,31 +122,24 @@ def test_iter_posts_follows_cursor(requests_mock: Mocker) -> None:
     assert requests_mock.request_history[1].qs['cursor'] == ['c1']
 
 
-@pytest.mark.parametrize(('paid_only', 'expected'), [(True, [('b', True)]),
-                                                     (False, [('a', False), ('b', True)])])
-def test_iter_subscriptions(requests_mock: Mocker, *, paid_only: bool,
-                            expected: list[tuple[str, bool]]) -> None:
-    requests_mock.get('https://substack.com/api/v1/subscriptions',
+def test_iter_subscriptions(requests_mock: Mocker) -> None:
+    requests_mock.get('https://substack.com/api/v1/user/profile/self',
                       json={
-                          'publications': [{
-                              'id': 2,
-                              'name': 'B',
-                              'subdomain': 'b'
-                          }, {
-                              'id': 1,
-                              'name': 'A',
-                              'subdomain': 'a'
-                          }],
                           'subscriptions': [{
-                              'membership_state': 'free_signup',
-                              'publication_id': 1
+                              'publication': {
+                                  'id': 2,
+                                  'name': 'B',
+                                  'subdomain': 'b'
+                              }
                           }, {
-                              'membership_state': 'paid',
-                              'publication_id': 2
+                              'publication': {
+                                  'id': 1,
+                                  'name': 'A',
+                                  'subdomain': 'a'
+                              }
                           }]
                       })
-    assert [(p['subdomain'], paid)
-            for p, paid in iter_subscriptions(requests.Session(), paid_only=paid_only)] == expected
+    assert [p['subdomain'] for p in iter_subscriptions(requests.Session())] == ['a', 'b']
 
 
 def test_render_post_html() -> None:
@@ -195,7 +207,6 @@ def test_archive_publication(requests_mock: Mocker, mocker: MockerFixture, tmp_p
                         tmp_path,
                         stats,
                         on_update=mocker.MagicMock(),
-                        paid=True,
                         sleep_time=0)
     post_dir = media_dir.parent
     html = (post_dir / 'index.html').read_text()
@@ -218,26 +229,20 @@ def test_archive_publication(requests_mock: Mocker, mocker: MockerFixture, tmp_p
         'publication': 'Pub'
     }
     requests_mock.reset_mock()
-    archive_publication(requests.Session(),
-                        ydl,
-                        PUBLICATION,
-                        tmp_path,
-                        Stats(),
-                        paid=True,
-                        sleep_time=0)
+    archive_publication(requests.Session(), ydl, PUBLICATION, tmp_path, Stats(), sleep_time=0)
     assert [r.path for r in requests_mock.request_history] == ['/api/v1/archive']
 
 
-def test_archive_publication_without_paid_access(requests_mock: Mocker, mocker: MockerFixture,
-                                                 tmp_path: Path) -> None:
-    _setup_publication(requests_mock, _post(audience='only_paid', body_html='<p>Preview</p>'))
+def test_archive_publication_hidden_post(requests_mock: Mocker, mocker: MockerFixture,
+                                         tmp_path: Path) -> None:
+    _setup_publication(requests_mock,
+                       _post(audience='only_paid', body_html='<p>Preview</p>', hidden=True))
     stats = Stats()
     archive_publication(requests.Session(),
                         mocker.MagicMock(params={}),
                         PUBLICATION,
                         tmp_path,
                         stats,
-                        paid=False,
                         sleep_time=0)
     assert (tmp_path / 'pub' / '2026-12-18-hello' / 'index.html').exists()
     assert not (tmp_path / 'pub' / '2026-12-18-hello' / '.complete').exists()
@@ -260,7 +265,6 @@ def test_archive_publication_refresh(requests_mock: Mocker, mocker: MockerFixtur
                             PUBLICATION,
                             tmp_path,
                             stats,
-                            paid=True,
                             refresh=True,
                             sleep_time=0)
     images = list((tmp_path / 'pub' / '2026-12-18-hello' / 'images').iterdir())
@@ -282,6 +286,5 @@ def test_archive_publication_post_failure(requests_mock: Mocker, mocker: MockerF
                         PUBLICATION,
                         tmp_path,
                         stats,
-                        paid=True,
                         sleep_time=0)
     assert stats['failures'] == 1

@@ -6,8 +6,8 @@ from typing import Any, NotRequired, TypedDict
 from archiver_stats import Category, Stats as _BaseStats, StatusLine
 
 __all__ = ('COMMENTS', 'FAILURES', 'FILES', 'IMAGES', 'MEDIA', 'POSTS', 'PUBLICATION',
-           'ArchivePage', 'Comment', 'CommentsResponse', 'Post', 'Publication', 'Stats',
-           'Subscription', 'SubscriptionsResponse')
+           'ArchivePage', 'AudioItem', 'Comment', 'CommentsResponse', 'Post', 'Profile',
+           'Publication', 'Stats', 'Subscription')
 
 COMMENTS = 'comments'
 """Key of the comment counter.
@@ -47,7 +47,7 @@ PUBLICATION = 'publication'
 
 
 class Publication(TypedDict):
-    """Publication as returned by the subscriptions endpoint."""
+    """Publication of a subscription."""
 
     custom_domain: NotRequired[str | None]
     """Custom domain of the publication, if any."""
@@ -62,19 +62,28 @@ class Publication(TypedDict):
 class Subscription(TypedDict):
     """Subscription of the signed-in user."""
 
-    membership_state: NotRequired[str | None]
-    """Membership state, such as ``'paid'`` or ``'free_signup'``."""
-    publication_id: int
-    """ID of the publication subscribed to."""
+    publication: Publication
+    """Publication subscribed to."""
 
 
-class SubscriptionsResponse(TypedDict):
-    """Response of ``/api/v1/subscriptions``."""
+class Profile(TypedDict):
+    """Response of ``/api/v1/user/profile/self``."""
 
-    publications: list[Publication]
-    """Publications the user subscribes to."""
     subscriptions: list[Subscription]
     """Subscriptions of the user."""
+
+
+class AudioItem(TypedDict):
+    """Generated audio of a post, such as a text-to-speech reading."""
+
+    audio_url: NotRequired[str | None]
+    """URL of the audio file."""
+    status: NotRequired[str | None]
+    """Generation status. Only ``'completed'`` items have audio."""
+    type: NotRequired[str | None]
+    """Kind of audio, such as ``'tts'``."""
+    voice_id: NotRequired[str | None]
+    """Voice used for the audio."""
 
 
 class Post(TypedDict):
@@ -82,12 +91,16 @@ class Post(TypedDict):
 
     audience: str
     """Who can read the post, such as ``'everyone'`` or ``'only_paid'``."""
+    audio_items: NotRequired[list[AudioItem] | None]
+    """Generated audio of the post."""
     body_html: NotRequired[str | None]
     """Post body. Only the post endpoint fills this in."""
     canonical_url: str
     """Public URL of the post."""
     comment_count: NotRequired[int | None]
     """Number of comments."""
+    hidden: NotRequired[bool | None]
+    """Present when the body is truncated because the user has no access to the full post."""
     id: int
     """Post ID."""
     podcast_url: NotRequired[str | None]

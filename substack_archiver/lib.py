@@ -31,29 +31,22 @@ if TYPE_CHECKING:
         Comment,
         CommentsResponse,
         Post,
+        Profile,
         Publication,
         Stats,
-        SubscriptionsResponse,
     )
 
-__all__ = ('PAID_MEMBERSHIP_STATES', 'PostAssets', 'archive_publication', 'base_url',
-           'collect_post_assets', 'iter_posts', 'iter_subscriptions', 'original_image_url',
-           'render_post_html')
+__all__ = ('PostAssets', 'archive_publication', 'base_url', 'collect_post_assets', 'iter_posts',
+           'iter_subscriptions', 'original_image_url', 'render_post_html')
 
 log = logging.getLogger(__name__)
 
-PAID_MEMBERSHIP_STATES = frozenset({'founding', 'paid'})
-"""Membership states that grant access to paid posts.
-
-:meta hide-value:
-"""
 _ARCHIVE_PAGE_SIZE = 25
 _COMPLETE_MARKER = '.complete'
 _IMAGE_HOSTS = frozenset({'substack-post-media.s3.amazonaws.com', 'substackcdn.com'})
 _IMAGE_FETCH_RE = re.compile(r'^https://substackcdn\.com/image/fetch/[^/]+/(https?(?::|%3A).+)$')
-_PAID_AUDIENCES = frozenset({'founding', 'only_paid'})
+_PROFILE_URL = 'https://substack.com/api/v1/user/profile/self'
 _SRCSET_SEPARATOR_RE = re.compile(r',\s+')
-_SUBSCRIPTIONS_URL = 'https://substack.com/api/v1/subscriptions'
 _UNSAFE_FILENAME_RE = re.compile(r'[^\w.-]+')
 _VIDEO_SUFFIXES = frozenset({'.mkv', '.mov', '.mp4', '.webm'})
 
@@ -159,7 +152,7 @@ class _AssetCollector(HTMLParser):
                             f'audio-{upload_id}')
 
 
-def collect_post_assets(post: Post, base: str) -> PostAssets:
+def collect_post_assets(post: Post, base: str, *, tts: bool = True) -> PostAssets:
     """
     Collect the images, file attachments, and media of a post.
 
@@ -169,6 +162,8 @@ def collect_post_assets(post: Post, base: str) -> PostAssets:
         Post with ``body_html``.
     base : str
         API base URL of the publication.
+    tts : bool
+        Include generated text-to-speech audio.
 
     Returns
     -------
@@ -187,6 +182,10 @@ def collect_post_assets(post: Post, base: str) -> PostAssets:
     if voiceover_id := post.get('voiceover_upload_id'):
         media.append(
             (f'{base}/api/v1/audio/upload/{voiceover_id}/src', f'voiceover-{voiceover_id}'))
+    if tts:
+        media.extend((url, f'{item.get("type") or "audio"}-{item.get("voice_id") or post["id"]}')
+                     for item in post.get('audio_items') or ()
+                     if item.get('status') == 'completed' and (url := item.get('audio_url')))
     assets.media = media + [x for x in assets.media if x not in media]
     return assets
 
@@ -199,12 +198,9 @@ def _get_json(session: requests.Session, url: str, sleep_time: float, **kwargs: 
     return r.json()
 
 
-def iter_subscriptions(session: requests.Session,
-                       sleep_time: float = 0,
-                       *,
-                       paid_only: bool = True) -> Iterator[tuple[Publication, bool]]:
+def iter_subscriptions(session: requests.Session, sleep_time: float = 0) -> Iterator[Publication]:
     """
-    Iterate the publications the signed-in user subscribes to.
+    Iterate the publications the signed-in user subscribes to, sorted by subdomain.
 
     Parameters
     ----------
@@ -212,23 +208,15 @@ def iter_subscriptions(session: requests.Session,
         Session with the ``substack.com`` cookies.
     sleep_time : float
         Seconds to wait before the request.
-    paid_only : bool
-        Only yield publications with a paid membership.
 
     Yields
     ------
-    tuple[Publication, bool]
-        Each publication and whether the membership is paid.
+    Publication
+        Each publication.
     """
-    data = cast('SubscriptionsResponse', _get_json(session, _SUBSCRIPTIONS_URL, sleep_time))
-    paid_ids = {
-        s['publication_id']
-        for s in data['subscriptions'] if s.get('membership_state') in PAID_MEMBERSHIP_STATES
-    }
-    for publication in sorted(data['publications'], key=itemgetter('subdomain')):
-        paid = publication['id'] in paid_ids
-        if paid or not paid_only:
-            yield publication, paid
+    profile = cast('Profile', _get_json(session, _PROFILE_URL, sleep_time))
+    yield from sorted((s['publication'] for s in profile['subscriptions']),
+                      key=itemgetter('subdomain'))
 
 
 def iter_posts(session: requests.Session, base: str, sleep_time: float = 0) -> Iterator[Post]:
@@ -359,8 +347,8 @@ def _run_yt_dlp(ydl: yt_dlp.YoutubeDL, url: str, media_dir: Path, stem: str | No
 
 
 def _archive_post(session: requests.Session, ydl: yt_dlp.YoutubeDL, base: str, summary: Post,
-                  post_dir: Path, stats: Stats, *, default_outtmpl: Mapping[str, str], paid: bool,
-                  sleep_time: float) -> None:
+                  post_dir: Path, stats: Stats, *, default_outtmpl: Mapping[str, str],
+                  sleep_time: float, tts: bool) -> None:
     post = cast('Post', _get_json(session, f'{base}/api/v1/posts/{summary["slug"]}', sleep_time))
     post_dir.mkdir(parents=True, exist_ok=True)
     (post_dir / 'post.json').write_text(json.dumps(post, indent=2, sort_keys=True) + '\n')
@@ -378,7 +366,7 @@ def _archive_post(session: requests.Session, ydl: yt_dlp.YoutubeDL, base: str, s
         (post_dir /
          'comments.json').write_text(json.dumps(comments, indent=2, sort_keys=True) + '\n')
         stats.increment(COMMENTS, _count_comments(comments))
-    assets = collect_post_assets(post, base)
+    assets = collect_post_assets(post, base, tts=tts)
     replacements: dict[str, str] = {}
     for kind, directory, mapping in ((IMAGES, 'images', {
             k: (v, _image_file_name(v))
@@ -406,8 +394,8 @@ def _archive_post(session: requests.Session, ydl: yt_dlp.YoutubeDL, base: str, s
     (post_dir / 'index.html').write_text(
         render_post_html(post, _replace_urls(post.get('body_html') or '', replacements), comments,
                          media_files))
-    if post['audience'] in _PAID_AUDIENCES and not paid:
-        log.warning('No paid access to `%s`. It will be fetched again on the next run.',
+    if 'hidden' in post:
+        log.warning('No access to all of `%s`. It will be fetched again on the next run.',
                     post['canonical_url'])
         return
     (post_dir / _COMPLETE_MARKER).touch()
@@ -430,14 +418,14 @@ def archive_publication(session: requests.Session,
                         stats: Stats,
                         *,
                         on_update: Callable[[], None] | None = None,
-                        paid: bool,
                         refresh: bool = False,
-                        sleep_time: float = 1) -> None:
+                        sleep_time: float = 1,
+                        tts: bool = True) -> None:
     """
     Archive every post of a publication.
 
-    Posts already archived are skipped unless ``refresh`` is set. A paid post archived without paid
-    access is fetched again on the next run.
+    Posts already archived are skipped unless ``refresh`` is set. A post archived without access to
+    its full body is fetched again on the next run.
 
     Parameters
     ----------
@@ -454,12 +442,12 @@ def archive_publication(session: requests.Session,
         Statistics to update.
     on_update : Callable[[], None] | None
         Called after each post.
-    paid : bool
-        Whether the user has a paid membership.
     refresh : bool
         Archive posts again even if already archived.
     sleep_time : float
         Seconds to wait before each API request.
+    tts : bool
+        Download generated text-to-speech audio.
     """
     stats[PUBLICATION] = publication['name']
     base = base_url(publication)
@@ -490,8 +478,8 @@ def archive_publication(session: requests.Session,
                           post_dir,
                           stats,
                           default_outtmpl=default_outtmpl,
-                          paid=paid,
-                          sleep_time=sleep_time)
+                          sleep_time=sleep_time,
+                          tts=tts)
         except Exception:
             log.exception('Failed to archive `%s`.', summary['canonical_url'])
             stats.increment(FAILURES)
