@@ -1,0 +1,35 @@
+apps:
+  substack-archiver:
+    command: 'bin/substack-archiver'
+    plugs:
+      - 'home'
+      - 'network'
+      - 'network-bind'
+base: 'core24'
+confinement: 'strict'
+contact: 'https://github.com/Tatsh/substack-archiver/issues'
+description: 'Save Substack content you have access to.'
+donation: 'https://buymeacoffee.com/Tatsh'
+grade: 'stable'
+issues: 'https://github.com/Tatsh/substack-archiver/issues'
+license: 'MIT'
+name: 'substack-archiver'
+parts:
+  substack-archiver:
+    build-packages: []
+    plugin: 'python'
+    python-packages:
+      - '.'
+    source: 'https://github.com/Tatsh/substack-archiver.git'
+    source-tag: 'v0.0.1'
+    stage-packages: []
+platforms:
+  amd64:
+    build-on: 'amd64'
+  arm64:
+    build-on: 'arm64'
+source-code: 'https://github.com/Tatsh/substack-archiver'
+summary: 'Save Substack content you have access to.'
+title: 'substack-archiver'
+version: '0.0.1'
+website: 'https://tatsh.github.io/substack-archiver/'
