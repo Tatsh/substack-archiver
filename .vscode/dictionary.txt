@@ -150,6 +150,7 @@ venv
 vers
 virtualenv
 voiceover
+voiceovers
 winget
 wiswa
 wiswa's
