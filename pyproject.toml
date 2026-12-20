@@ -83,7 +83,7 @@ version_files = [
   "README.md",
   "docs/badges.rst",
   "docs/index.rst",
-  "man/substack_archiver.1",
+  "man/substack-archiver.1",
   "package.json",
   "snapcraft.yaml",
   "substack_archiver/__init__.py"
